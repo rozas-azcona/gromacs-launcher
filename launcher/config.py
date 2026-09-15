@@ -30,6 +30,9 @@ num_replicas = 1
 scripts_dir = "scripts"
 density_analysis_script = "density_analysis_tool.py"
 density_analysis_time_crop = "600:1000"
+# These two production-side values are used during setup to select the
+# structure that becomes 4_prod/start.gro. Post-simulation density settings
+# belong in analysis_config.toml.
 box_size_nm = 15.0
 box_scale_factor = 1.5
 num_prod_chunks = 4
@@ -47,17 +50,6 @@ global_ff_files = ["ffbonded.itp", "ffnonbonded.itp", "forcefield.itp"]
 topology_forcefield_include = "forcefield.itp"
 template_dir = "mdp_templates"
 gmx_executable_path = "/apps/GPP/GROMACS/2024.2/INTEL24.2/IMPI21.13/bin/gmx_mpi"
-
-[analysis]
-enabled = true
-output_subdir = "analysis"
-
-[analysis.molarity]
-enabled = true
-# Analyze every configured group, or use a list such as ["LiFSI_salt"].
-groups = ["LiFSI_salt"]
-# Volume source relative to each rep_<N> directory.
-structure = "4_prod/start.gro"
 
 [system_sizing]
 # Options:
@@ -243,6 +235,51 @@ density_analysis_time_crop = ""
 """
 
 
+DEFAULT_ANALYSIS_CONFIG = """# Post-simulation analysis configuration (TOML)
+# The production configuration contains the species, groups, screening matrix,
+# and replica count. This file contains only analysis/post-processing settings.
+
+[analysis_settings]
+production_config = "config.toml"
+# Root containing the production case folders. An empty value inherits
+# project_settings.output_root from production_config.
+output_root = ""
+output_subdir = "analysis"
+# Leave empty to use project_settings.gmx_executable_path from production_config.
+gmx_executable_path = ""
+
+[analysis]
+enabled = true
+
+[analysis.unwrap]
+enabled = true
+# Relative to each rep_<N> directory. One trajectory is written per replica.
+trajectory = "4_prod/nvt_run.xtc"
+topology = "4_prod/nvt_run.tpr"
+group = "System"
+pbc = "nojump"
+
+[analysis.molarity]
+enabled = true
+# Analyze every configured group, or use a list such as ["LiFSI_salt"].
+groups = ["LiFSI_salt"]
+# Volume source relative to each rep_<N> directory.
+structure = "4_prod/start.gro"
+
+# Post-simulation density calculation/extraction settings belong in this file.
+[analysis.density]
+enabled = true
+edr = "4_prod/nvt_run.edr"
+trajectory = "4_prod/nvt_run.xtc"
+topology = "4_prod/nvt_run.tpr"
+average_fraction = 0.2
+time_crop = ""
+extract = false
+num_extract = 1
+group = "System"
+"""
+
+
 def create_default_config(filename):
     """Create a template configuration TOML file if it doesn't exist."""
     with open(filename, "w", encoding="utf-8") as f:
@@ -251,9 +288,29 @@ def create_default_config(filename):
     sys.exit(0)
 
 
+def create_default_analysis_config(filename):
+    """Create a template post-simulation analysis configuration."""
+    with open(filename, "w", encoding="utf-8") as f:
+        f.write(DEFAULT_ANALYSIS_CONFIG)
+    print(f"\n[!] Template '{filename}' created.")
+    sys.exit(0)
+
+
 def load_config(config_path):
     if not os.path.exists(config_path):
         create_default_config(config_path)
+    abs_config_path = os.path.abspath(config_path)
+    with open(abs_config_path, "rb") as f:
+        cfg = tomllib.load(f)
+    cfg["__config_path"] = abs_config_path
+    cfg["__config_dir"] = os.path.dirname(abs_config_path)
+    return cfg
+
+
+def load_analysis_config(config_path):
+    """Load a dedicated post-simulation analysis configuration."""
+    if not os.path.exists(config_path):
+        create_default_analysis_config(config_path)
     abs_config_path = os.path.abspath(config_path)
     with open(abs_config_path, "rb") as f:
         cfg = tomllib.load(f)

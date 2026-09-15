@@ -7,7 +7,7 @@ from launcher.analysis import run_analysis
 
 def cli_main():
     parser = argparse.ArgumentParser(description="Run post-simulation analyses for configured systems")
-    parser.add_argument("config", nargs="?", default="config.toml")
+    parser.add_argument("config", nargs="?", default="analysis_config.toml")
     args = parser.parse_args()
     try:
         paths = run_analysis(args.config)

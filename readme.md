@@ -116,11 +116,19 @@ The concentration optimizer is handled by a dedicated script:
 python optimize_concentration.py config.toml
 ```
 
-Post-simulation analyses are handled independently from simulation submission:
+Post-simulation analyses are handled independently from simulation submission and use a separate configuration file:
 
 ```bash
-python analyze_gromacs.py config.toml
+python analyze_gromacs.py
+# creates analysis_config.toml if it is missing
+python analyze_gromacs.py analysis_config.toml
 ```
+
+The analysis configuration references the production configuration, so species, groups, screening, and replica
+definitions are not duplicated. If `analysis_settings.output_root` is empty, the production
+`project_settings.output_root` is used as the data origin. Results are written below its `analysis` directory by
+default. Production sections such as `project_settings`, `species`, `groups`, and `simulation_settings` are not
+valid in this file; they remain in `config.toml`.
 
 The analysis runner visits every configured system and replica and dispatches the enabled wrappers under
 `launcher/analysis/analyses/`. Molarity analysis uses each replica's `4_prod/start.gro` box volume and the
@@ -130,15 +138,47 @@ maximum, and the number of valid replicas. Missing or invalid structures remain 
 excluded from the aggregate values.
 
 ```toml
+[analysis_settings]
+production_config = "config.toml"
+output_root = ""
+output_subdir = "analysis"
+
 [analysis]
 enabled = true
-output_subdir = "analysis"
+
+[analysis.unwrap]
+enabled = true
+trajectory = "4_prod/nvt_run.xtc"
+topology = "4_prod/nvt_run.tpr"
+group = "System"
+pbc = "nojump"
 
 [analysis.molarity]
 enabled = true
 groups = ["LiFSI_salt"] # or "all"
 structure = "4_prod/start.gro"
+
+[analysis.density]
+enabled = true
+edr = "4_prod/nvt_run.edr"
+trajectory = "4_prod/nvt_run.xtc"
+topology = "4_prod/nvt_run.tpr"
+average_fraction = 0.2
+time_crop = ""
+extract = false
+num_extract = 1
+group = "System"
 ```
+
+The unwrapping analysis runs `gmx trjconv -pbc nojump` for the configured production trajectory in each replica.
+For a case named `ratio_1`, outputs are stored as
+`analysis/unwrapped/ratio_1/unwrapped_1.xtc`, `unwrapped_2.xtc`, and so on; the `rep_<N>` folders are omitted.
+The GROMACS executable can be set with `analysis_settings.gmx_executable_path`, or it falls back to the production
+configuration's `project_settings.gmx_executable_path`.
+
+Density analysis reads the production EDR, calculates the mean of the selected tail fraction, and can extract the
+closest frames as GRO files under `analysis/density/<case>/`. Density selection used during production setup to
+create `4_prod/start.gro` remains in the production workflow because it is required before production starts.
 
 Each execution advances the workflow by at most one new iteration:
 
@@ -191,7 +231,7 @@ There is no hardcoded `source ~/load_gmx24.sh` workflow in the launcher. Any mod
 
 The generated template shows the full schema. The main sections are:
 
-- `[project_settings]`: workflow naming, replica count, paths, module commands, Conda environment, global force-field files, box defaults, and number of production chunks to submit
+- `[project_settings]`: workflow naming, replica count, production paths, module commands, Conda environment, global force-field files, box defaults, and number of production chunks to submit
 - `[project_settings].output_root`: top-level folder where all case folders and progress tables are written; defaults to `data`
 - `[project_settings].topology_forcefield_include`: filename written as the first `#include` in `topol.top`; defaults to `forcefield.itp`
 - `[system_sizing]`: rules for turning formulation ratios into molecule counts
@@ -202,6 +242,8 @@ The generated template shows the full schema. The main sections are:
 - `[simulation_settings.press]`, `[simulation_settings.anneal]`, `[simulation_settings.prod]`: stage-specific MDP replacements
 - `[simulation_settings.conc_opt_press]`, `[simulation_settings.conc_opt_npt]`: MDP replacements used only by the optional concentration optimizer
 - `[concentration_optimizer]`: target molarity, tolerance, selected reference ratio/temperature/force-field, and iterative optimization settings
+- `[analysis_settings]` in `analysis_config.toml`: production config reference, analysis data origin, analysis output directory, and post-processing GROMACS executable
+- `[analysis.*]` in `analysis_config.toml`: enable and configure density, unwrapping, and molarity post-processing; future speciation and conductivity settings belong here as well
 
 ### Concentration optimizer
 

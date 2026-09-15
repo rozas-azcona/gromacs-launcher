@@ -3,11 +3,14 @@ import math
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from launcher.analysis.analyses.molarity import compute_molarity_mol_l, run_molarity_analysis
+from launcher.analysis.analyses.density import run_density_analysis
 from launcher.analysis.geometry import parse_gro_box_volume_nm3
 from launcher.analysis.models import AnalysisCase
 from launcher.analysis.reporting import write_csv
+from launcher.analysis.analyses.unwrapping import run_unwrap_analysis, unwrap_trajectory
 
 
 def write_empty_gro(path, box_line):
@@ -51,6 +54,81 @@ class MolarityTests(unittest.TestCase):
                 compute_molarity_mol_l(150, 125) + compute_molarity_mol_l(150, 1000)
             ) / 2
             self.assertTrue(math.isclose(summaries[0]["Mean Molarity (mol/L)"], expected))
+
+
+class UnwrappingTests(unittest.TestCase):
+    def test_output_omits_replica_directories_and_keeps_replica_number(self):
+        with tempfile.TemporaryDirectory() as root:
+            for replica in (1, 2):
+                prod_dir = os.path.join(root, f"rep_{replica}", "4_prod")
+                os.makedirs(prod_dir)
+                open(os.path.join(prod_dir, "nvt_run.xtc"), "wb").close()
+                open(os.path.join(prod_dir, "nvt_run.tpr"), "wb").close()
+            case = AnalysisCase("ratio_1", root, 2, {})
+
+            with patch("launcher.analysis.analyses.unwrapping.unwrap_trajectory") as unwrap:
+                headers, rows, output_paths = run_unwrap_analysis(
+                    case,
+                    {"trajectory": "4_prod/nvt_run.xtc", "topology": "4_prod/nvt_run.tpr"},
+                    os.path.join(root, "analysis", "unwrapped"),
+                )
+
+            self.assertEqual(len(output_paths), 2)
+            self.assertEqual(
+                output_paths[0], os.path.join(root, "analysis", "unwrapped", "ratio_1", "unwrapped_1.xtc")
+            )
+            self.assertNotIn("rep_1", output_paths[0])
+            self.assertEqual([row["Status"] for row in rows], ["OK", "OK"])
+            self.assertEqual(unwrap.call_count, 2)
+            self.assertIn("Output Trajectory", headers)
+
+    def test_unwrap_command_selects_requested_group(self):
+        with tempfile.TemporaryDirectory() as root:
+            trajectory = os.path.join(root, "input.xtc")
+            topology = os.path.join(root, "input.tpr")
+            output = os.path.join(root, "output.xtc")
+            for path in (trajectory, topology):
+                open(path, "wb").close()
+
+            completed = type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+            with patch("launcher.analysis.analyses.unwrapping.subprocess.run", return_value=completed) as run:
+                unwrap_trajectory(trajectory, topology, output, executable="gmx", group="System")
+
+            command = run.call_args.args[0]
+            self.assertEqual(command[:2], ["gmx", "trjconv"])
+            self.assertIn("-pbc", command)
+            self.assertIn("nojump", command)
+            self.assertEqual(run.call_args.kwargs["input"], "System\n")
+
+
+class DensityTests(unittest.TestCase):
+    def test_density_can_extract_selected_frames_without_replica_output_folder(self):
+        with tempfile.TemporaryDirectory() as root:
+            prod_dir = os.path.join(root, "rep_1", "4_prod")
+            os.makedirs(prod_dir)
+            for filename in ("nvt_run.edr", "nvt_run.xtc", "nvt_run.tpr"):
+                open(os.path.join(prod_dir, filename), "wb").close()
+            case = AnalysisCase("ratio_1", root, 1, {})
+
+            with patch(
+                "launcher.analysis.analyses.density._read_density",
+                return_value=[(0.0, 1000.0), (10.0, 1002.0), (20.0, 1001.0)],
+            ), patch("launcher.analysis.analyses.density._extract_frame") as extract:
+                headers, rows, output_paths = run_density_analysis(
+                    case,
+                    {
+                        "extract": True,
+                        "num_extract": 1,
+                        "average_fraction": 1.0,
+                    },
+                    os.path.join(root, "analysis", "density"),
+                )
+
+            self.assertEqual(rows[0]["Status"], "OK")
+            self.assertIn("Average Density (kg/m^3)", headers)
+            self.assertEqual(len(output_paths), 1)
+            self.assertNotIn("rep_1", output_paths[0])
+            self.assertEqual(extract.call_count, 1)
 
     def test_csv_always_contains_readable_headers(self):
         with tempfile.TemporaryDirectory() as root:
