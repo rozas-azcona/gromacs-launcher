@@ -103,6 +103,10 @@ def run_analysis(config_path):
 
     written = []
     cases = list(_build_cases(cfg, output_root=data_root))
+    # Unwrapped trajectories are an input dependency of transport when the
+    # user selects trajectory_source = "unwrapped".  Execute unwrap first
+    # regardless of the order of tables in the TOML file.
+    enabled.sort(key=lambda item: 0 if item[0] in {"unwrap", "unwrapping", "unwrapped"} else 1)
     for name, settings in enabled:
         if name in {"density", "unwrap", "unwrapping", "unwrapped"}:
             detail_headers = []
@@ -135,7 +139,12 @@ def run_analysis(config_path):
         details = []
         summaries = []
         for case in cases:
-            detail_headers, case_details, summary_headers, case_summaries = ANALYSIS_RUNNERS[name](case, settings)
+            processing_settings = dict(settings)
+            processing_settings["_analysis_config_dir"] = analysis_file_cfg["__config_dir"]
+            processing_settings["_analysis_output_dir"] = output_dir
+            detail_headers, case_details, summary_headers, case_summaries = ANALYSIS_RUNNERS[name](
+                case, processing_settings
+            )
             details.extend(case_details)
             summaries.extend(case_summaries)
         detail_path = write_csv(os.path.join(output_dir, f"{name}_per_replica.csv"), detail_headers, details)

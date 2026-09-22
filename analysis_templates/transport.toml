@@ -1,0 +1,58 @@
+# Starter configuration for electrolyte-transport.
+# Edit the selections, charge restoration, fit window, and output settings.
+# The launcher replaces the [files] paths automatically.
+
+[files]
+topology = "traj.tpr"
+trajectories = ["traj.xtc"]
+
+[system]
+temperature_K = 298.15
+verbose = true
+
+[trajectory]
+start = 0
+stop = -1
+stride = 1
+
+[pbc]
+# Production trajectories normally need nojump. The launcher automatically
+# changes this to "none" when trajectory_source = "unwrapped".
+mode = "nojump"
+make_molecules_whole = false
+
+[charges]
+# Use this when topology charges are already physical.
+charge_multiplicative_factor = 1.0
+# If simulation charges were scaled, replace the line above with for example:
+# charge_rescaled_by = 0.8
+
+[ions]
+# LiFSI/DME:TOL starter selections; adapt these to your topology.
+species = [
+    { name = "Li",  selection = "name Li",     mode = "atomic" },
+    { name = "FSI", selection = "resname FSI", mode = "com", groupby = "residue" },
+    { name = "DME", selection = "resname DME", mode = "com", groupby = "residue" },
+    { name = "TOL", selection = "resname TOL", mode = "com", groupby = "residue" },
+]
+
+[analysis]
+# Fit window in lag time, in ps. Choose a diffusive region for your system.
+fit_start_ps = 15000.0
+fit_end_ps = 25000.0
+local_slope_window_ps = 25000.0
+origin_stride_frames = 1
+max_lag_ps = 1000000.0
+replica_average = "counts"
+origins_chunk = 200
+cation_name = "Li"
+anion_name = "FSI"
+
+[output]
+prefix = "HE"
+time_unit = "ns"
+conductivity_unit = "mS/cm"
+save_replica_csv = true
+save_diffusion_plot = true
+diffusion_unit = "m2/s"
+diffusion_alpha_window_points = 21

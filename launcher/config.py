@@ -1,4 +1,5 @@
 import os
+import shutil
 import sys
 
 try:
@@ -277,7 +278,50 @@ time_crop = ""
 extract = false
 num_extract = 1
 group = "System"
+
+# Electrolyte transport and speciation are optional adapters around the
+# separately installable electrolyte-transport and electrolyte-speciation
+# packages.  Enable them only after supplying chemistry-specific templates.
+[analysis.transport]
+enabled = false
+config_template = "analysis_templates/transport.toml"
+# Select the raw production trajectory or the output of analysis.unwrap.
+trajectory_source = "production" # "production" or "unwrapped"
+topology = "4_prod/nvt_run.tpr"
+trajectory = "4_prod/nvt_run.xtc"
+# Used when trajectory_source = "unwrapped"; relative to analysis output_subdir.
+unwrapped_trajectory = "unwrapped/{system}/unwrapped_{replica}.xtc"
+# Leave empty to keep the template's [pbc].mode for production trajectories;
+# unwrapped trajectories automatically use "none" unless this is overridden.
+pbc_mode = ""
+
+[analysis.speciation]
+enabled = false
+config_template = "analysis_templates/speciation.toml"
+topology = "4_prod/nvt_run.tpr"
+trajectory = "4_prod/nvt_run.xtc"
 """
+
+
+DEFAULT_ANALYSIS_TEMPLATE_FILES = {
+    "transport.toml": "analysis_templates/transport.toml",
+    "speciation.toml": "analysis_templates/speciation.toml",
+}
+
+
+def _ensure_default_analysis_templates(config_dir):
+    """Create starter external-analysis templates without overwriting users."""
+    template_dir = os.path.join(config_dir, "analysis_templates")
+    os.makedirs(template_dir, exist_ok=True)
+    created = []
+    for filename, relative_source in DEFAULT_ANALYSIS_TEMPLATE_FILES.items():
+        destination = os.path.join(template_dir, filename)
+        source = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, relative_source))
+        if os.path.exists(destination) or not os.path.isfile(source):
+            continue
+        shutil.copyfile(source, destination)
+        created.append(destination)
+    return created
 
 
 def create_default_config(filename):
@@ -290,9 +334,15 @@ def create_default_config(filename):
 
 def create_default_analysis_config(filename):
     """Create a template post-simulation analysis configuration."""
-    with open(filename, "w", encoding="utf-8") as f:
+    abs_config_path = os.path.abspath(filename)
+    config_dir = os.path.dirname(abs_config_path)
+    os.makedirs(config_dir, exist_ok=True)
+    created_templates = _ensure_default_analysis_templates(config_dir)
+    with open(abs_config_path, "w", encoding="utf-8") as f:
         f.write(DEFAULT_ANALYSIS_CONFIG)
-    print(f"\n[!] Template '{filename}' created.")
+    print(f"\n[!] Template '{abs_config_path}' created.")
+    for template_path in created_templates:
+        print(f"[!] Analysis template '{template_path}' created.")
     sys.exit(0)
 
 
@@ -312,6 +362,7 @@ def load_analysis_config(config_path):
     if not os.path.exists(config_path):
         create_default_analysis_config(config_path)
     abs_config_path = os.path.abspath(config_path)
+    _ensure_default_analysis_templates(os.path.dirname(abs_config_path))
     with open(abs_config_path, "rb") as f:
         cfg = tomllib.load(f)
     cfg["__config_path"] = abs_config_path
